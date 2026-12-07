@@ -1086,8 +1086,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.preventDefault();
         const email = document.getElementById('login-email').value.trim();
         const password = document.getElementById('login-password').value;
+        const submitBtn = loginForm.querySelector('button[type="submit"]');
+        const origBtnText = submitBtn ? submitBtn.textContent : 'Masuk';
 
         loginError.style.display = 'none';
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Memeriksa akun...';
+        }
         try {
             const result = await DataService.signIn(email, password);
             if (result.success) {
@@ -1097,13 +1103,24 @@ document.addEventListener('DOMContentLoaded', async () => {
                     window.location.href = 'admin.html';
                 }, 1000);
             } else {
+                if (typeof window.playNotificationSound === 'function') {
+                    window.playNotificationSound('error');
+                }
                 loginError.textContent = result.error || 'Autentikasi gagal. Periksa kembali surel dan sandi.';
                 loginError.style.display = 'block';
             }
         } catch (err) {
             console.error('Error saat login:', err);
+            if (typeof window.playNotificationSound === 'function') {
+                window.playNotificationSound('error');
+            }
             loginError.textContent = 'Terjadi kesalahan sistem: ' + (err.message || 'Silakan coba lagi');
             loginError.style.display = 'block';
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = origBtnText;
+            }
         }
     });
 

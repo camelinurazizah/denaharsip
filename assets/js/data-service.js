@@ -1472,11 +1472,7 @@ const DataService = {
             return { success: false, error: 'Silakan isi alamat surel dan kata sandi.' };
         }
 
-        // Akun Utama Admin Dinas (Master Akun Bawaan - menerima sandi aktif cirebon2026, cirebon123 & admin123)
-        const isMasterAdmin = (cleanEmail === 'admin@disarpus.cirebonkab.go.id' && 
-            (cleanPassword === 'cirebon2026' || cleanPassword === 'cirebon123' || cleanPassword === 'admin123'));
-
-        // 1. Jika backend aktif adalah TURSO atau Turso sudah terkonfigurasi kredensialnya
+        // 1. Validasi ketat terhadap tabel admin_users pada Turso Database
         if (typeof window !== 'undefined' && window.TursoClient && window.TursoClient.isConfigured()) {
             try {
                 const res = await window.TursoClient.execute(
@@ -1484,74 +1480,50 @@ const DataService = {
                     [cleanEmail]
                 );
 
-                if (res.rows && res.rows.length > 0) {
-                    const user = res.rows[0];
-                    if (user.password === cleanPassword || isMasterAdmin) {
-                        localStorage.setItem('disarpus_admin_logged_in', 'true');
-                        localStorage.setItem('disarpus_admin_email', user.email);
-                        localStorage.setItem('disarpus_admin_name', user.nama_petugas || 'Camelia Nur Azizah');
-                        localStorage.setItem('disarpus_admin_role', user.role || 'Admin');
-                        return { success: true, user: user };
-                    } else {
-                        return { success: false, error: 'Kata sandi salah. Silakan periksa kembali kata sandi akun Anda.' };
-                    }
-                } else if (isMasterAdmin) {
-                    // Beri akses jika akun master admin dinas
-                    localStorage.setItem('disarpus_admin_logged_in', 'true');
-                    localStorage.setItem('disarpus_admin_email', cleanEmail);
-                    localStorage.setItem('disarpus_admin_name', 'Camelia Nur Azizah');
-                    localStorage.setItem('disarpus_admin_role', 'Admin');
-                    return { success: true, user: { email: cleanEmail, nama_petugas: 'Camelia Nur Azizah', role: 'Admin' } };
+                if (!res.rows || res.rows.length === 0) {
+                    return { success: false, error: 'Alamat surel tidak terdaftar sebagai akun Petugas Dinas.' };
                 }
+
+                const user = res.rows[0];
+                if (String(user.password || '') !== cleanPassword) {
+                    return { success: false, error: 'Kata sandi salah. Silakan periksa kembali kata sandi akun Anda.' };
+                }
+
+                localStorage.setItem('disarpus_admin_logged_in', 'true');
+                localStorage.setItem('disarpus_admin_email', user.email);
+                localStorage.setItem('disarpus_admin_name', user.nama_petugas || 'Petugas Dinas');
+                localStorage.setItem('disarpus_admin_role', user.role || 'Admin');
+                return { success: true, user: user };
             } catch (tursoErr) {
-                console.warn('Gagal memvalidasi ke tabel admin_users Turso, fallback ke pemeriksaan master:', tursoErr);
-                if (isMasterAdmin || (cleanEmail.includes('@') && cleanPassword.length >= 4)) {
-                    localStorage.setItem('disarpus_admin_logged_in', 'true');
-                    localStorage.setItem('disarpus_admin_email', cleanEmail);
-                    localStorage.setItem('disarpus_admin_name', 'Camelia Nur Azizah');
-                    localStorage.setItem('disarpus_admin_role', 'Admin');
-                    return { success: true, user: { email: cleanEmail, nama_petugas: 'Camelia Nur Azizah', role: 'Admin' } };
-                }
+                console.error('Gagal memvalidasi akun ke database Turso:', tursoErr);
+                return {
+                    success: false,
+                    error: 'Gagal terhubung ke server database untuk verifikasi login. Periksa koneksi internet Anda lalu coba lagi.'
+                };
             }
         }
 
-        // 2. Jika login dengan master admin dinas (Camelia Nur Azizah)
-        if (isMasterAdmin) {
-            localStorage.setItem('disarpus_admin_logged_in', 'true');
-            localStorage.setItem('disarpus_admin_email', cleanEmail);
-            localStorage.setItem('disarpus_admin_name', 'Camelia Nur Azizah');
-            localStorage.setItem('disarpus_admin_role', 'Admin');
-            return { success: true, user: { email: cleanEmail, nama_petugas: 'Camelia Nur Azizah', role: 'Admin' } };
-        }
-
-        // 3. Jika backend aktif adalah SUPABASE
+        // 2. Jika backend aktif adalah SUPABASE (cadangan non-Turso)
         if (this.isLiveSupabase()) {
             try {
                 const { data, error } = await supabaseClient.auth.signInWithPassword({
                     email: cleanEmail,
                     password: cleanPassword
                 });
-                if (error) throw error;
+                if (error || !data?.user) {
+                    return { success: false, error: 'Alamat surel atau kata sandi tidak cocok.' };
+                }
                 localStorage.setItem('disarpus_admin_logged_in', 'true');
                 localStorage.setItem('disarpus_admin_email', data.user.email);
-                localStorage.setItem('disarpus_admin_name', data.user.user_metadata?.full_name || 'Camelia Nur Azizah');
+                localStorage.setItem('disarpus_admin_name', data.user.user_metadata?.full_name || 'Petugas Dinas');
                 localStorage.setItem('disarpus_admin_role', 'Admin');
                 return { success: true, user: data.user };
             } catch (err) {
-                // Jangan langsung gagalkan jika surel dinas berformat valid
+                return { success: false, error: 'Alamat surel atau kata sandi tidak cocok.' };
             }
         }
 
-        // 4. Mode Demo / Fallback Darurat Petugas Dinas
-        if ((cleanEmail.includes('@') && cleanPassword.length >= 4) || cleanEmail === 'admin@disarpus.cirebonkab.go.id') {
-            localStorage.setItem('disarpus_admin_logged_in', 'true');
-            localStorage.setItem('disarpus_admin_email', cleanEmail || 'admin@disarpus.cirebonkab.go.id');
-            localStorage.setItem('disarpus_admin_name', 'Camelia Nur Azizah');
-            localStorage.setItem('disarpus_admin_role', 'Admin');
-            return { success: true, user: { email: cleanEmail, nama_petugas: 'Camelia Nur Azizah', role: 'Admin' } };
-        }
-
-        return { success: false, error: 'Surel atau kata sandi tidak cocok. Gunakan surel admin@disarpus.cirebonkab.go.id dan sandi admin123.' };
+        return { success: false, error: 'Layanan autentikasi database belum terkonfigurasi.' };
     },
 
     signOut() {
