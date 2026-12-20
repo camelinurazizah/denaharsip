@@ -676,8 +676,8 @@ const DataService = {
             return {
                 provider: 'turso',
                 connected: test.connected,
-                url: conf.url,
-                hasKey: Boolean(conf.token),
+                url: conf.url || (test.connected ? 'Server Proxy (/api/turso • .env)' : ''),
+                hasKey: Boolean(conf.token) || test.connected,
                 authEmail: test.connected ? 'Turso libSQL Database' : null,
                 error: test.connected ? null : test.message
             };

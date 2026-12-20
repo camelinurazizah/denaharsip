@@ -13,6 +13,34 @@ const ROOT_DIR = __dirname;
 const DEFAULT_PORT = 8000;
 const MAX_ATTEMPTS = 10;
 
+// Muat Environment Variables dari berkas .env agar kredensial tetap rahasia di server
+function loadDotEnv() {
+  const envPath = path.join(ROOT_DIR, '.env');
+  if (!fs.existsSync(envPath)) return;
+  try {
+    const content = fs.readFileSync(envPath, 'utf8');
+    content.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx === -1) return;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (key && !process.env[key]) {
+        process.env[key] = val;
+      }
+    });
+  } catch (err) {
+    console.warn('[PERINGATAN] Gagal membaca .env:', err.message);
+  }
+}
+
+loadDotEnv();
+const tursoApiHandler = require('./api/turso');
+
 function getLanIpAddresses() {
   const interfaces = os.networkInterfaces();
   const candidates = [];
@@ -62,6 +90,38 @@ function startServer(port, attempt = 0) {
   const server = http.createServer((req, res) => {
     // Bersihkan query string dan decode URL
     let safeUrl = decodeURI(req.url.split('?')[0]);
+
+    // Proxy aman untuk Turso Database (/api/turso) menggunakan .env di sisi server
+    if (safeUrl === '/api/turso') {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        try {
+          req.body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        } catch (e) {
+          req.body = {};
+        }
+        const wrappedRes = {
+          setHeader: (k, v) => res.setHeader(k, v),
+          status: (code) => ({
+            json: (data) => {
+              res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(data));
+            },
+            end: (body = '') => {
+              res.writeHead(code);
+              res.end(body);
+            }
+          })
+        };
+        Promise.resolve(tursoApiHandler(req, wrappedRes)).catch((err) => {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: err.message || 'Internal Server Error' }));
+        });
+      });
+      return;
+    }
+
     if (safeUrl === '/api/network-info') {
       const lanIps = getLanIpAddresses();
       const lanUrls = lanIps.map(ip => `http://${ip}:${port}/index.html`);
@@ -84,8 +144,16 @@ function startServer(port, attempt = 0) {
 
     const filePath = path.normalize(path.join(ROOT_DIR, safeUrl));
 
-    // Cegah path traversal ke luar root direktori
-    if (!filePath.startsWith(ROOT_DIR)) {
+    // Cegah path traversal ke luar root direktori serta blokir akses langsung ke berkas sensitif (.env, server, dll.)
+    const relPath = path.relative(ROOT_DIR, filePath).replace(/\\/g, '/');
+    const baseName = path.basename(filePath);
+    if (
+      !filePath.startsWith(ROOT_DIR) ||
+      baseName.startsWith('.') ||
+      relPath.startsWith('api/') ||
+      relPath === 'server.js' ||
+      relPath === 'turso-schema.sql'
+    ) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Akses Ditolak');
       return;

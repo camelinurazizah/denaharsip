@@ -8,12 +8,14 @@
  */
 
 const TursoClient = (() => {
-    const DEFAULT_TURSO_URL = 'libsql://denaharsip-camelinurazizah.aws-ap-southeast-1.turso.io';
+    // Kredensial tidak disimpan di kode client demi keamanan;
+    // seluruh query dijalankan lewat proxy server (/api/turso) yang membaca .env / Vercel Env Vars.
 
-    // =========================================================================
-    // TEMPELKAN TOKEN TURSO (FULL ACCESS READ & WRITE) DI BAWAH INI
-    // =========================================================================
-    const DEFAULT_TURSO_TOKEN = 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3OTUzMjA1OTEsImlkIjoiMDFhMWU4OTEtNDgwMS03OTc5LThlZjItODU1YjZjMGZkOTkxIiwia2lkIjoiaFBuOFloLV9QZHU4d3B5LUFZdUdNZ3RDVnVJT2gzWlRTa0JQMTVDeVpxWSIsInJpZCI6IjdhODk1NTQ1LTc3NTctNDFjMy04ZmNmLTdlZDJlM2JiNzRjYiJ9.HO8j2VEXSXBDvk8eijqfMVl4JmuPBvtNhMu7MF3I2qpajs17nhiOhd1mllriGnlnm88spzrwlnkTDMgnDlpKCQ';
+    function isProxyAvailable() {
+        return typeof window !== 'undefined' &&
+            window.location &&
+            (window.location.protocol === 'http:' || window.location.protocol === 'https:');
+    }
 
     function getStoredConfig() {
         let url = '';
@@ -22,7 +24,7 @@ const TursoClient = (() => {
             if (typeof window !== 'undefined' && window.localStorage) {
                 url = window.localStorage.getItem('disarpus_turso_url') || '';
                 token = window.localStorage.getItem('disarpus_turso_token') || '';
-                // Jika token di localStorage ternyata sisa token lama yang read-only ("ro"), bersihkan otomatis
+                // Bersihkan sisa token read-only lama jika masih tersimpan di browser
                 if (token && token.includes('eyJhIjoicm8i')) {
                     window.localStorage.removeItem('disarpus_turso_token');
                     token = '';
@@ -30,8 +32,8 @@ const TursoClient = (() => {
             }
         } catch (e) { }
         return {
-            url: (url || DEFAULT_TURSO_URL).trim(),
-            token: (token || DEFAULT_TURSO_TOKEN).trim()
+            url: url.trim(),
+            token: token.trim()
         };
     }
 
@@ -55,7 +57,7 @@ const TursoClient = (() => {
 
     function isConfigured() {
         const { url, token } = getStoredConfig();
-        return Boolean(url && token);
+        return isProxyAvailable() || Boolean(url && token);
     }
 
     function formatArg(val) {
@@ -110,8 +112,9 @@ const TursoClient = (() => {
         let data = null;
         let usedServerless = false;
 
-        // 1. Jalur Utama: Serverless API Vercel (/api/turso) jika online di web/Vercel
-        if (!customConfig && typeof window !== 'undefined' && window.location && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
+        // 1. Jalur Utama: Proxy Server (/api/turso) di Vercel maupun localhost (node server.js)
+        let proxyMissing = false;
+        if (!customConfig && isProxyAvailable()) {
             try {
                 const apiRes = await fetch('/api/turso', {
                     method: 'POST',
@@ -121,16 +124,23 @@ const TursoClient = (() => {
                 if (apiRes.ok) {
                     data = await apiRes.json();
                     usedServerless = true;
+                } else if (apiRes.status === 404 || apiRes.status === 405) {
+                    proxyMissing = true;
+                } else {
+                    const errBody = await apiRes.json().catch(() => ({}));
+                    throw new Error(errBody.error || `Proxy /api/turso HTTP ${apiRes.status}`);
                 }
             } catch (proxyErr) {
-                // Abaikan jika endpoint serverless tidak aktif di live server lokal
+                if (!proxyMissing && !(url && token)) {
+                    throw proxyErr;
+                }
             }
         }
 
-        // 2. Jalur Cadangan: Pemanggilan langsung Turso HTTP pipeline (untuk localhost & offline support)
+        // 2. Jalur Cadangan: hanya jika proxy tidak tersedia dan pengguna mengisi kredensial manual di Pengaturan
         if (!usedServerless) {
             if (!url || !token) {
-                throw new Error('Kredensial Turso Database belum disetel (URL atau Auth Token kosong).');
+                throw new Error('Koneksi Turso melalui /api/turso tidak tersedia. Jalankan melalui server (node server.js / Vercel) dengan variabel .env yang valid.');
             }
 
             const endpoint = `${url}/v2/pipeline`;
@@ -166,8 +176,20 @@ const TursoClient = (() => {
 
     async function testConnection(url, token) {
         try {
-            const targetUrl = normalizeUrl(url || getStoredConfig().url);
-            const targetToken = (token || getStoredConfig().token).trim();
+            const hasManualArgs = Boolean((url || '').trim() && (token || '').trim());
+            const stored = getStoredConfig();
+            const targetUrl = normalizeUrl(url || stored.url);
+            const targetToken = (token || stored.token).trim();
+
+            if (!hasManualArgs && isProxyAvailable() && !(targetUrl && targetToken)) {
+                const res = await execute('SELECT 1 as ping, datetime(\'now\') as server_time;', [], null);
+                return {
+                    connected: true,
+                    serverTime: res.rows[0]?.server_time,
+                    message: 'Koneksi ke Turso Database berhasil aktif via Server Proxy (.env)!'
+                };
+            }
+
             if (!targetUrl || !targetToken) {
                 return { connected: false, message: 'URL atau Token masih kosong.' };
             }

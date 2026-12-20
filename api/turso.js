@@ -18,8 +18,14 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed. Only POST is supported.' });
   }
 
-  const rawUrl = process.env.TURSO_DATABASE_URL || 'https://denaharsip-camelinurazizah.aws-ap-southeast-1.turso.io';
-  const token = process.env.TURSO_AUTH_TOKEN || 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3OTUzMjA1OTEsImlkIjoiMDFhMWU4OTEtNDgwMS03OTc5LThlZjItODU1YjZjMGZkOTkxIiwia2lkIjoiaFBuOFloLV9QZHU4d3B5LUFZdUdNZ3RDVnVJT2gzWlRTa0JQMTVDeVpxWSIsInJpZCI6IjdhODk1NTQ1LTc3NTctNDFjMy04ZmNmLTdlZDJlM2JiNzRjYiJ9.HO8j2VEXSXBDvk8eijqfMVl4JmuPBvtNhMu7MF3I2qpajs17nhiOhd1mllriGnlnm88spzrwlnkTDMgnDlpKCQ';
+  const rawUrl = process.env.TURSO_DATABASE_URL;
+  const token = process.env.TURSO_AUTH_TOKEN;
+
+  if (!rawUrl || !token) {
+    return res.status(500).json({
+      error: 'Konfigurasi database belum diatur: TURSO_DATABASE_URL dan TURSO_AUTH_TOKEN harus diisi pada file .env atau Environment Variables Vercel.'
+    });
+  }
 
   let cleanUrl = String(rawUrl).trim();
   if (cleanUrl.startsWith('libsql://')) {
